@@ -33,6 +33,50 @@ static NSInteger sp_vpad_mode(void) {
 }
 
 static GCVirtualController *sp_vpad;  // kept for the session: released, it disconnects
+static NSInteger sp_vpad_on;          // the mode connected (0: none)
+static NSTimeInterval sp_vpad_moved_at;  // when a stick was last pushed (sp_vpad_poll)
+
+// Whether a finger landing at u (UIKit, in a view of that size) only taps: in the square around a stick
+// (below), or, with both sticks on (the right one turns the camera), anywhere while a stick is pushed or
+// was a moment ago: a finger landing then is nearly always a stray touch, and its drag would turn the
+// camera on top of the stick. With Left Stick Only a finger's drag is the camera, so only the square.
+static BOOL sp_vpad_near_stick(CGPoint u, CGSize bounds);
+static BOOL sp_vpad_finger_still(CGPoint u, CGSize bounds) {
+    if (!sp_vpad_on) return NO;
+    if (sp_vpad_on != 3 && NSProcessInfo.processInfo.systemUptime - sp_vpad_moved_at < 0.4) return YES;
+    return sp_vpad_near_stick(u, bounds);
+}
+
+// How long a new finger's movement isn't sent (spevent.m's touchesMoved:), with the controller on:
+// NSUserDefaults "sp_vpad_settle" in seconds (0 turns it off, at most 0.3); 0.12 by default.
+static NSTimeInterval sp_vpad_settle(void) {
+    if (!sp_vpad_on) return 0;
+    static double settle = -1;
+    if (settle < 0) {
+        id v = [NSUserDefaults.standardUserDefaults objectForKey:@"sp_vpad_settle"];
+        settle = v ? fmin(fmax([v doubleValue], 0), 0.3) : 0.12;
+    }
+    return settle;
+}
+
+// The area around each stick where a finger that lands only taps (spevent.m's touchesBegan:): the bottom
+// corner square the system draws the stick in, its side this share of the screen's height. The system
+// places the sticks itself and doesn't say where, so this is a generous square around where it puts
+// them. NSUserDefaults "sp_vpad_guard" (0 turns it off, else 0.2 to 0.8) sets the share; 0.5 by default.
+static BOOL sp_vpad_near_stick(CGPoint u, CGSize bounds) {
+    if (!sp_vpad_on || bounds.height <= 0) return NO;
+    static double share = -1;
+    if (share < 0) {
+        id v = [NSUserDefaults.standardUserDefaults objectForKey:@"sp_vpad_guard"];
+        share = v ? [v doubleValue] : 0.5;
+        if (share != 0) share = fmin(fmax(share, 0.2), 0.8);
+    }
+    if (share == 0) return NO;
+    CGFloat side = bounds.height * share;
+    if (u.y < bounds.height - side) return NO;
+    if (u.x <= side) return YES;                                   // the left stick
+    return sp_vpad_on != 3 && u.x >= bounds.width - side;          // the right one (not with Left Stick Only)
+}
 
 static void sp_vpad_connect(NSInteger mode) {
     NSMutableSet<NSString *> *elements = [NSMutableSet setWithObject:GCInputLeftThumbstick];
@@ -48,6 +92,7 @@ static void sp_vpad_connect(NSInteger mode) {
             sp_vpad = nil;
             return;
         }
+        sp_vpad_on = mode;
         sp_vpad_say(mode == 2 ? @"on: sticks and buttons" : mode == 3 ? @"on: left stick only" : @"on: sticks");
     }];
 }
@@ -56,7 +101,17 @@ static void sp_vpad_connect(NSInteger mode) {
 // waits for the scene's window (spuikit.m's sp_window) to be key; then it's made once.
 static void sp_vpad_poll(void) {
     static BOOL done;
-    if (done) return;
+    if (done) {
+        // Is a stick pushed? (Once an event pump: a read of two values.)
+        GCExtendedGamepad *pad = sp_vpad_on ? sp_vpad.controller.extendedGamepad : nil;
+        if (pad) {
+            float lx = pad.leftThumbstick.xAxis.value, ly = pad.leftThumbstick.yAxis.value;
+            float rx = pad.rightThumbstick.xAxis.value, ry = pad.rightThumbstick.yAxis.value;
+            if (lx * lx + ly * ly > 0.02f || rx * rx + ry * ry > 0.02f)
+                sp_vpad_moved_at = NSProcessInfo.processInfo.systemUptime;
+        }
+        return;
+    }
     if (!sp_window || !sp_window.isKeyWindow) return;
     done = YES;
     NSInteger mode = sp_vpad_mode();
@@ -67,5 +122,7 @@ static void sp_vpad_poll(void) {
 #else
 
 static void sp_vpad_poll(void) {}  // visionOS has no virtual controller: a controller is a real one there
+static BOOL sp_vpad_finger_still(CGPoint u, CGSize bounds) { return NO; }
+static NSTimeInterval sp_vpad_settle(void) { return 0; }
 
 #endif

@@ -13,6 +13,13 @@ All notable changes to Slashplayed are documented here. The format is based on
   controller. The left stick moves you, the right one turns the camera; with Left Stick Only, drag on
   the game to turn it. It turns on the game's gamepad setting for you.
 
+### Fixed
+
+- On an iPad or iPhone, turning the camera with a finger no longer sometimes swings it to straight above
+  your character: after the on-screen controller's stick moved, on the first turn after logging in or a
+  `/reload`, or when a stray touch landed by a stick. A finger also turns the camera faster, so a full
+  turn takes fewer swipes.
+
 ### Changed
 
 - Slashplayed no longer requires LocalDevVPN, which Apple took off the App Store. Any loopback VPN on
