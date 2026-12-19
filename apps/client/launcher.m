@@ -287,7 +287,7 @@ static void skip_intro(NSString *flavor) {
 // stays (turn it on in game with /console GamePadEnable 1 if it was set off).
 static void virtual_controller_seed(NSString *flavor) {
     NSInteger mode = [NSUserDefaults.standardUserDefaults integerForKey:@"sp_virtual_controller"];
-    if (mode < 1 || mode > 3) return;
+    if (mode < 1 || mode > 4) return;
     NSArray<NSString *> *added = config_seed(flavor, @[@[@"GamePadEnable", @"1"]]);
     if (!added) say(@"on-screen controller: couldn't write Config.wtf");
     else if (added.count) say(@"on-screen controller: set GamePadEnable in Config.wtf");

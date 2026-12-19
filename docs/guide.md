@@ -140,7 +140,8 @@ A paid **Apple Developer Program** membership signs for a year, with none of tho
 - **The device** (the gear on Slashplayed's start screen): the saved sign-in, each game's build and
   where it came from, its region, its WoW account, its addons, Open in Files, Reset Game Settings,
   Display (the render scale), and on an iPad or iPhone Touch: Click With, and the On-Screen Controller,
-  thumbsticks (and optionally A, B, X, Y) drawn over the game, which reads them as a connected controller.
+  thumbsticks (and optionally A, B, X, Y, or a jump button you can move) drawn over the game, which reads
+  them as a connected controller.
 
 ## Updates
 

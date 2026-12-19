@@ -46,13 +46,14 @@ private func setChordRightFinger(_ right: Bool) {
 
 // Touch > On-Screen Controller's key, read by the AppKit shim (spvpad.m's sp_vpad_mode) and the launcher
 // (launcher.m's virtual_controller_seed), which have the same literal: 0 off (removes the key), 1 the two
-// thumbsticks, 2 the thumbsticks and A, B, X, Y, 3 the left thumbstick only. It applies from the next game started.
+// thumbsticks, 2 the thumbsticks and A, B, X, Y, 3 the left thumbstick only, 4 the left thumbstick and a jump
+// button that can be moved. It applies from the next game started.
 private let virtualControllerKey = "sp_virtual_controller"
 
 private func setVirtualController(_ mode: Int) {
-    if (1...3).contains(mode) { UserDefaults.standard.set(mode, forKey: virtualControllerKey) }
+    if (1...4).contains(mode) { UserDefaults.standard.set(mode, forKey: virtualControllerKey) }
     else { UserDefaults.standard.removeObject(forKey: virtualControllerKey) }
-    say("touch: on-screen controller " + (mode == 1 ? "sticks" : mode == 2 ? "sticks and buttons" : mode == 3 ? "left stick only" : "off"))
+    say("touch: on-screen controller " + (mode == 1 ? "sticks" : mode == 2 ? "sticks and buttons" : mode == 3 ? "left stick only" : mode == 4 ? "left stick and jump" : "off"))
 }
 
 // The license files in the app's licenses/ (apps/client/build.sh, the companion's ClientAssembly), by name,
@@ -151,7 +152,7 @@ final class Settings: ObservableObject {
         s.scale = scale == 1 || scale == 2 ? scale : 0
         s.chordRightFinger = UserDefaults.standard.bool(forKey: chordRightFingerKey)
         let pad = UserDefaults.standard.integer(forKey: virtualControllerKey)
-        s.virtualController = (1...3).contains(pad) ? pad : 0
+        s.virtualController = (1...4).contains(pad) ? pad : 0
         s.games = flavors.map { flavor in
             var source: NSString?
             let version = sp_game_build(flavor, &source)?["Version"]
@@ -515,6 +516,7 @@ struct SettingsView: View {
                                                                   set: { setVirtualController($0); settings.reload() })) {
                     Text("Off").tag(0)
                     Text("Left Stick Only").tag(3)
+                    Text("Left Stick and Jump").tag(4)
                     Text("Sticks").tag(1)
                     Text("Sticks and Buttons").tag(2)
                 }
@@ -524,7 +526,7 @@ struct SettingsView: View {
         } header: {
             Text("Touch")
         } footer: {
-            Text("Press with two fingers together to right-click, or three to middle-click. The click is where the left or right finger is. Hold two fingers still for a moment, then lift them, for Copy, Paste, and Keyboard. With Accessibility Zoom on, three-finger presses lag. The On-Screen Controller puts thumbsticks over the game, which it reads as a connected controller: the left one moves, the right one turns the camera. With Left Stick Only, drag on the game to turn the camera. It applies from the next game started, and turns on the game’s gamepad setting.")
+            Text("Press with two fingers together to right-click, or three to middle-click. The click is where the left or right finger is. Hold two fingers still for a moment, then lift them, for Copy, Paste, and Keyboard. With Accessibility Zoom on, three-finger presses lag. The On-Screen Controller puts thumbsticks over the game, which it reads as a connected controller: the left one moves, the right one turns the camera. With Left Stick Only, drag on the game to turn the camera; Left Stick and Jump adds a jump button, which you can hold for a second and then drag where you like. It applies from the next game started, and turns on the game’s gamepad setting.")
         }
     }
     #endif

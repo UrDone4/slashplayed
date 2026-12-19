@@ -12,6 +12,10 @@ All notable changes to Slashplayed are documented here. The format is based on
   thumbsticks (and, if you like, A, B, X, and Y) over the game, which reads them as a connected
   controller. The left stick moves you, the right one turns the camera; with Left Stick Only, drag on
   the game to turn it. It turns on the game's gamepad setting for you.
+- Settings > Touch > On-Screen Controller > Left Stick and Jump: the left stick and a jump button you
+  can put anywhere. Tap it to jump, hold it to swim or fly up; hold it still for a second and it turns
+  gold, then drag it where you want it. It stays there for the next game. It presses Space, the game's
+  Jump key.
 
 ### Fixed
 

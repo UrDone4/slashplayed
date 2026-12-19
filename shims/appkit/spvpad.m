@@ -8,9 +8,10 @@
 // scene window it waits for, and spevent.m, whose pump calls sp_vpad_poll.
 //
 // Off unless the start screen's Settings > Touch > On-Screen Controller picks Sticks (1), Sticks and
-// Buttons (2), or Left Stick Only (3, for moving while a finger drag on the game still turns the camera):
+// Buttons (2), Left Stick Only (3, for moving while a finger drag on the game still turns the camera), or
+// Left Stick and Jump (4: Left Stick Only and a jump button of our own, below, that can be moved):
 // NSUserDefaults "sp_virtual_controller" (apps/client/spsettings.swift, same literal);
-// $SP_VIRTUAL_CONTROLLER (0 to 3) overrides it for dev runs. Read once, at the game's start: the setting
+// $SP_VIRTUAL_CONTROLLER (0 to 4) overrides it for dev runs. Read once, at the game's start: the setting
 // applies from the next game started. With it on, the launcher seeds GamePadEnable 1 in Config.wtf
 // (launcher.m's virtual_controller_seed), since Classic Era's gamepad mode is off until it's set.
 //
@@ -18,6 +19,12 @@
 // drags as before (spevent.m). Where the system draws the elements is its own choice: the left stick bottom
 // left, the right stick (and the buttons, with them) bottom right. With the left stick only, the bottom right is
 // left to the game.
+//
+// The jump button (Left Stick and Jump): the system draws its buttons where it likes, so this one is a
+// view of ours over the game, which presses Space (the game's Jump key unless rebound) while a finger is
+// on it: a tap jumps, a hold swims or flies up. Held still for a second, it turns gold and can then be
+// dragged anywhere; where it's let go is kept (NSUserDefaults "sp_jump_pos", the center as fractions of
+// the view) for the next game.
 
 #if TARGET_OS_IOS && !TARGET_OS_VISION
 
@@ -29,8 +36,11 @@ static void sp_vpad_say(NSString *s) {
 static NSInteger sp_vpad_mode(void) {
     const char *env = getenv("SP_VIRTUAL_CONTROLLER");
     NSInteger mode = env ? atoi(env) : [NSUserDefaults.standardUserDefaults integerForKey:@"sp_virtual_controller"];
-    return mode >= 1 && mode <= 3 ? mode : 0;
+    return mode >= 1 && mode <= 4 ? mode : 0;
 }
+
+// Left Stick Only and Left Stick and Jump: no right stick, so a finger's drag on the game is the camera.
+static BOOL sp_vpad_left_only(NSInteger mode) { return mode == 3 || mode == 4; }
 
 static GCVirtualController *sp_vpad;  // kept for the session: released, it disconnects
 static NSInteger sp_vpad_on;          // the mode connected (0: none)
@@ -43,7 +53,7 @@ static NSTimeInterval sp_vpad_moved_at;  // when a stick was last pushed (sp_vpa
 static BOOL sp_vpad_near_stick(CGPoint u, CGSize bounds);
 static BOOL sp_vpad_finger_still(CGPoint u, CGSize bounds) {
     if (!sp_vpad_on) return NO;
-    if (sp_vpad_on != 3 && NSProcessInfo.processInfo.systemUptime - sp_vpad_moved_at < 0.4) return YES;
+    if (!sp_vpad_left_only(sp_vpad_on) && NSProcessInfo.processInfo.systemUptime - sp_vpad_moved_at < 0.4) return YES;
     return sp_vpad_near_stick(u, bounds);
 }
 
@@ -75,12 +85,12 @@ static BOOL sp_vpad_near_stick(CGPoint u, CGSize bounds) {
     CGFloat side = bounds.height * share;
     if (u.y < bounds.height - side) return NO;
     if (u.x <= side) return YES;                                   // the left stick
-    return sp_vpad_on != 3 && u.x >= bounds.width - side;          // the right one (not with Left Stick Only)
+    return !sp_vpad_left_only(sp_vpad_on) && u.x >= bounds.width - side;  // the right one (not with the left only)
 }
 
 static void sp_vpad_connect(NSInteger mode) {
     NSMutableSet<NSString *> *elements = [NSMutableSet setWithObject:GCInputLeftThumbstick];
-    if (mode != 3) [elements addObject:GCInputRightThumbstick];
+    if (!sp_vpad_left_only(mode)) [elements addObject:GCInputRightThumbstick];
     // A (jump), B, X, Y: the game's default gamepad bindings put the most used actions on them.
     if (mode == 2) [elements addObjectsFromArray:@[GCInputButtonA, GCInputButtonB, GCInputButtonX, GCInputButtonY]];
     GCVirtualControllerConfiguration *config = [[GCVirtualControllerConfiguration alloc] init];
@@ -93,8 +103,146 @@ static void sp_vpad_connect(NSInteger mode) {
             return;
         }
         sp_vpad_on = mode;
-        sp_vpad_say(mode == 2 ? @"on: sticks and buttons" : mode == 3 ? @"on: left stick only" : @"on: sticks");
+        sp_vpad_say(mode == 2 ? @"on: sticks and buttons" : mode == 3 ? @"on: left stick only"
+                    : mode == 4 ? @"on: left stick and jump" : @"on: sticks");
     }];
+}
+
+// ---- the jump button
+
+enum { SP_KEY_SPACE = 0x31 };
+static const CGFloat sp_jump_size = 64;
+static const NSTimeInterval sp_jump_hold = 1.0;  // held still this long, it can be dragged
+static NSString *const sp_jump_pos_key = @"sp_jump_pos";
+
+static void sp_jump_key(BOOL down) {
+    SPEvent *e = sp_event(down ? SPKeyDown : SPKeyUp);
+    e->keyCode = SP_KEY_SPACE;
+    e->characters = e->charactersIgnoringModifiers = @" ";
+    sp_post(e);
+}
+
+@interface SPJumpButton : UIView {
+@public
+    BOOL down, movable, moving;
+    CGPoint start, grab;  // where the finger landed, and its offset from the button's center
+    NSUInteger touchID;   // which press the hold timer belongs to
+    UIImageView *arrow;
+}
+@end
+
+// Full size over the game, passing every touch through but the button's.
+@interface SPJumpLayer : UIView {
+@public
+    SPJumpButton *button;
+}
+- (CGPoint)clamp:(CGPoint)c;
+@end
+
+static SPJumpLayer *sp_jump_layer;
+
+@implementation SPJumpButton
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.multipleTouchEnabled = NO;
+    self.layer.cornerRadius = sp_jump_size / 2;
+    self.layer.borderWidth = 2;
+    arrow = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrow.up"
+        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:26 weight:UIImageSymbolWeightBold]]];
+    arrow.tintColor = UIColor.whiteColor;
+    arrow.center = CGPointMake(sp_jump_size / 2, sp_jump_size / 2);
+    [self addSubview:arrow];
+    [self paint];
+    return self;
+}
+
+- (void)paint {
+    self.backgroundColor = [UIColor colorWithWhite:0 alpha:down ? 0.55 : 0.35];
+    self.layer.borderColor = (movable ? [UIColor colorWithRed:1 green:0.8 blue:0.2 alpha:1]
+                                      : [UIColor colorWithWhite:1 alpha:down ? 0.9 : 0.6]).CGColor;
+    arrow.alpha = down ? 1 : 0.8;
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UITouch *t = touches.anyObject;
+    start = [t locationInView:self.superview];
+    grab = CGPointMake(start.x - self.center.x, start.y - self.center.y);
+    down = YES;
+    movable = moving = NO;
+    sp_jump_key(YES);
+    [self paint];
+    NSUInteger me = ++touchID;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(sp_jump_hold * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self->touchID != me || !self->down) return;
+        self->movable = YES;  // still held: a drag from here moves it
+        [self paint];
+    });
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    CGPoint p = [touches.anyObject locationInView:self.superview];
+    if (!moving) {
+        if (!movable || hypot(p.x - start.x, p.y - start.y) < 10) return;
+        moving = YES;
+        sp_jump_key(NO);  // a move, not a jump: Space goes up
+    }
+    self.center = [(SPJumpLayer *)self.superview clamp:CGPointMake(p.x - grab.x, p.y - grab.y)];
+}
+
+- (void)lift {
+    if (moving) {
+        CGSize b = self.superview.bounds.size;
+        if (b.width > 0 && b.height > 0)
+            [NSUserDefaults.standardUserDefaults setObject:@[@(self.center.x / b.width), @(self.center.y / b.height)]
+                                                    forKey:sp_jump_pos_key];
+        sp_vpad_say(@"jump button moved");
+    } else {
+        sp_jump_key(NO);
+    }
+    touchID++;
+    down = movable = moving = NO;
+    [self paint];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self lift]; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self lift]; }
+@end
+
+@implementation SPJumpLayer
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *v = [super hitTest:point withEvent:event];
+    return v == self ? nil : v;
+}
+
+// A center that keeps the whole button on screen.
+- (CGPoint)clamp:(CGPoint)c {
+    CGFloat r = sp_jump_size / 2, w = self.bounds.size.width, h = self.bounds.size.height;
+    return CGPointMake(fmin(fmax(c.x, r), fmax(r, w - r)), fmin(fmax(c.y, r), fmax(r, h - r)));
+}
+
+// Where it was left, or by default the bottom right corner, where the system would draw its A button.
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (button->down) return;
+    CGSize b = self.bounds.size;
+    CGPoint c = CGPointMake(b.width - sp_jump_size * 1.4, b.height - sp_jump_size * 1.4);
+    NSArray *pos = [NSUserDefaults.standardUserDefaults arrayForKey:sp_jump_pos_key];
+    if (pos.count == 2 && [pos[0] isKindOfClass:NSNumber.class] && [pos[1] isKindOfClass:NSNumber.class])
+        c = CGPointMake([pos[0] doubleValue] * b.width, [pos[1] doubleValue] * b.height);
+    button.center = [self clamp:c];
+}
+@end
+
+static void sp_jump_attach(void) {
+    UIView *host = sp_window.rootViewController.view;
+    if (!host || sp_jump_layer) return;
+    sp_jump_layer = [[SPJumpLayer alloc] initWithFrame:host.bounds];
+    sp_jump_layer.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    sp_jump_layer.layer.zPosition = 1500;  // over the look highlights (1000), under the cursor (2000)
+    SPJumpButton *b = [[SPJumpButton alloc] initWithFrame:CGRectMake(0, 0, sp_jump_size, sp_jump_size)];
+    sp_jump_layer->button = b;
+    [sp_jump_layer addSubview:b];
+    [host addSubview:sp_jump_layer];
+    sp_vpad_say(@"jump button on");
 }
 
 // From -nextEventMatchingMask:… (spevent.m). The controller attaches its view to the key window, so it
@@ -117,6 +265,7 @@ static void sp_vpad_poll(void) {
     NSInteger mode = sp_vpad_mode();
     if (!mode) return;
     sp_vpad_connect(mode);
+    if (mode == 4) sp_jump_attach();
 }
 
 #else
