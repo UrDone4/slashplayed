@@ -12,6 +12,7 @@ import UIKit
 
 final class VPNModel: ObservableObject {
     @Published var refused = false
+    @Published var wifi = false  // on Wi-Fi: Airplane Mode isn't run by itself, so its screen isn't shown
 }
 
 private struct VPNView: View {
@@ -24,7 +25,7 @@ private struct VPNView: View {
     let airplaneOn: () -> Void
 
     var body: some View {
-        if model.refused && airplane {
+        if model.refused && airplane && !model.wifi {
             // Settings > Cellular Data > Airplane Mode Shortcuts: spvpn.m runs the Shortcut once by itself.
             LauncherScreen(model: screen, title: "Turning On Airplane Mode", message: airplaneMessage) {
                 Button("Turn On Airplane Mode", action: airplaneOn)
@@ -32,7 +33,8 @@ private struct VPNView: View {
                     .frame(maxWidth: 380)
             }
         } else if model.refused {
-            LauncherScreen(model: screen, title: "Connect to Wi-Fi", message: refusedMessage) { EmptyView() }
+            LauncherScreen(model: screen, title: model.wifi ? "Waiting for the VPN" : "Connect to Wi-Fi",
+                           message: model.wifi ? wifiMessage : refusedMessage) { EmptyView() }
         } else if localDevVPN {
             LauncherScreen(model: screen, title: "Turn on LocalDevVPN",
                            message: "Slashplayed prepares the game through LocalDevVPN, and it's off. It doesn't turn itself back on when this \(noun) restarts.\n\nOnce it's on, the game starts by itself.") {
@@ -56,6 +58,14 @@ private struct VPNView: View {
             + "Slashplayed runs your “Slashplayed Airplane On” shortcut for the second or two it needs, then "
             + "“Slashplayed Airplane Off”.\n\nNo such shortcut? Make it in the Shortcuts app (see Settings > Cellular "
             + "Data), or join a Wi-Fi network. The game starts by itself."
+    }
+
+    // On Wi-Fi a refusal is mostly the VPN coming up; spvpn.m shows this once it has lasted a few seconds.
+    private var wifiMessage: String {
+        let vpn = localDevVPN ? "LocalDevVPN" : "Your VPN"
+        return "\(vpn) is on, and this \(noun) is on Wi-Fi, but its developer services don't answer through the VPN "
+            + "yet.\n\nIf this stays, turn \(localDevVPN ? "LocalDevVPN" : "the VPN") off and on again. The game "
+            + "starts by itself."
     }
 
     // Airplane Mode takes cellular data away for the second or two the helper needs: the iPhone, 2026-11-14, with
@@ -131,8 +141,10 @@ public func netScreen(_ noun: NSString, _ airplane: Bool, _ airplaneOff: @escapi
 
 // Which state it shows. A change clears the status line, which spoke to the other one.
 @_cdecl("sp_vpn_refused")
-public func vpnRefused(_ host: UIViewController, _ refused: Bool) {
-    guard let host = host as? LauncherHost, let model = host.vpn, model.refused != refused else { return }
+public func vpnRefused(_ host: UIViewController, _ refused: Bool, _ wifi: Bool) {
+    guard let host = host as? LauncherHost, let model = host.vpn,
+          model.refused != refused || model.wifi != wifi else { return }
     model.refused = refused
+    model.wifi = wifi
     host.model.status = ""
 }

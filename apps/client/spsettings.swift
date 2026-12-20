@@ -290,12 +290,12 @@ final class Settings: ObservableObject {
             "vpn-other": { self.presentDrill(vpnScreen(sp_device_noun() as NSString, false, false, {}, {})) },
             "vpn-refused": {
                 let screen = vpnScreen(sp_device_noun() as NSString, false, false, {}, {})
-                vpnRefused(screen, true)
+                vpnRefused(screen, true, false)
                 self.presentDrill(screen)
             },
             "vpn-airplane": {
                 let screen = vpnScreen(sp_device_noun() as NSString, true, true, {}, {})
-                vpnRefused(screen, true)
+                vpnRefused(screen, true, false)
                 self.presentDrill(screen)
             },
             "net-airplane": { self.presentDrill(netScreen(sp_device_noun() as NSString, true, {}, {})) },
